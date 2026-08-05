@@ -2,15 +2,21 @@ package com.jaylizapp.hexrootfuzz
 
 import android.app.Application
 import android.os.Environment
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.io.File
+
+data class Finding(
+    val url: String,
+    val status: Int,
+    val size: Long,
+    val words: Int,
+    val lines: Int,
+    val timestamp: Long = System.currentTimeMillis()
+)
 
 class HexViewModel(application: Application) : AndroidViewModel(application) {
     private val shellExecutor = ShellExecutor()
@@ -19,6 +25,7 @@ class HexViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         private val staticLogs = mutableStateListOf<String>()
         private var isExecutorInitialized = false
+        private val staticFindings = mutableStateListOf<Finding>()
     }
 
     private val baseDir = File(Environment.getExternalStorageDirectory(), "HexRootFuzz").apply {
@@ -30,22 +37,46 @@ class HexViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     val logs: MutableList<String> get() = staticLogs
+    val findings: MutableList<Finding> get() = staticFindings
 
     var isDarkMode by mutableStateOf(true)
+    var isRunning by mutableStateOf(false)
+        private set
 
-    var fuzzTarget by mutableStateOf("http://example.com/FUZZ")
-    var fuzzWordlist by mutableStateOf("${wordlistsDir.absolutePath}/common.txt")
-    var fuzzOptions by mutableStateOf("-mc 200")
-    var fuzzTool by mutableStateOf("ffuf")
+    // LED States: READY (Purple), RUNNING (Yellow Blink), FINISHED (Red)
+    var ledState by mutableStateOf("READY")
 
+    // Progress Stats
+    var progressTested by mutableIntStateOf(0)
+    var progressTotal by mutableIntStateOf(0)
+
+    // Fuzzing States - Manual handling for LED update
+    private var _fuzzTarget by mutableStateOf("http://example.com/FUZZ")
+    var fuzzTarget: String
+        get() = _fuzzTarget
+        set(value) { _fuzzTarget = value; ledState = "READY" }
+
+    private var _fuzzWordlist by mutableStateOf("${wordlistsDir.absolutePath}/common.txt")
+    var fuzzWordlist: String
+        get() = _fuzzWordlist
+        set(value) { _fuzzWordlist = value; ledState = "READY" }
+
+    private var _fuzzOptions by mutableStateOf("-mc 200")
+    var fuzzOptions: String
+        get() = _fuzzOptions
+        set(value) { _fuzzOptions = value; ledState = "READY" }
+
+    private var _fuzzTool by mutableStateOf("ffuf")
+    var fuzzTool: String
+        get() = _fuzzTool
+        set(value) { _fuzzTool = value; ledState = "READY" }
+
+    // Password States
     var passTarget by mutableStateOf("192.168.1.100")
     var passService by mutableStateOf("ssh")
     var passUserlist by mutableStateOf("${wordlistsDir.absolutePath}/common.txt")
     var passPasslist by mutableStateOf("${wordlistsDir.absolutePath}/passwords.txt")
     var passAuth by mutableStateOf(false)
-
-    var isRunning by mutableStateOf(false)
-        private set
 
     // Wordlist PRO States
     var wlBaseFile by mutableStateOf("${wordlistsDir.absolutePath}/common.txt")
@@ -55,99 +86,65 @@ class HexViewModel(application: Application) : AndroidViewModel(application) {
     var wlSuffixes by mutableStateOf("2025,123")
     var wlNumbers by mutableStateOf(false)
 
-    fun generateWordlist() {
-        viewModelScope.launch {
-            isRunning = true
-            logs.add("[INFO] Starting Wordlist Generation...")
-            
-            try {
-                val inputFile = File(wlBaseFile)
-                if (!inputFile.exists()) {
-                    logs.add("[ERROR] Input file does not exist: $wlBaseFile")
-                    isRunning = false
-                    return@launch
-                }
-
-                val outputFile = File(baseDir, "generated_${System.currentTimeMillis()}.txt")
-                logs.add("[INFO] Output will be saved to: ${outputFile.absolutePath}")
-
-                val prefixes = wlPrefixes.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                val suffixes = wlSuffixes.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-
-                var totalGenerated = 0
-                outputFile.bufferedWriter().use { writer ->
-                    inputFile.bufferedReader().forEachLine { line ->
-                        val word = line.trim()
-                        if (word.isNotEmpty()) {
-                            val variants = wordlistGenerator.transformWord(
-                                word = word,
-                                case = wlCase,
-                                leet = wlLeet,
-                                prefixes = prefixes,
-                                suffixes = suffixes,
-                                numbers = wlNumbers
-                            )
-                            variants.forEach {
-                                writer.write(it)
-                                writer.newLine()
-                                totalGenerated++
-                            }
-                        }
-                    }
-                }
-                logs.add("[INFO] Generation complete. Total variants: $totalGenerated")
-            } catch (e: Exception) {
-                logs.add("[ERROR] ${e.message}")
-            } finally {
-                isRunning = false
-            }
-        }
-    }
-
-
     init {
         if (!isExecutorInitialized) {
             isExecutorInitialized = true
-            logs.add("[INFO] Hex Suite initialized.")
-            logs.add("[INFO] Output folder: ${baseDir.absolutePath}")
-            logs.add("[INFO] Requesting root access...")
+            logs.add("[INFO] Hex Suite Pro initialized.")
             
             viewModelScope.launch(Dispatchers.IO) {
                 copyAssetsToStorage()
-                
-                // Trigger root request on start
                 shellExecutor.executeCommand("id", true)
                 
                 shellExecutor.output.collect { line ->
-                    logs.add(line)
-                    if (logs.size > 1000) logs.removeAt(0)
+                    parseOutput(line)
                 }
             }
         }
     }
 
-    private fun copyAssetsToStorage() {
-        try {
-            val assets = getApplication<Application>().assets
-            val files = assets.list("wordlists") ?: return
-            files.forEach { fileName ->
-                val outFile = File(wordlistsDir, fileName)
-                if (!outFile.exists()) {
-                    assets.open("wordlists/$fileName").use { input ->
-                        outFile.outputStream().use { output ->
-                            input.copyTo(output)
-                        }
+    private fun parseOutput(line: String) {
+        // Limpiar códigos ANSI de control (como el [2K)
+        val cleanLine = line.replace(Regex("\u001B\\[[;\\d]*m"), "").replace(Regex("\u001B\\[[;\\d]*[A-Za-z]"), "").trim()
+        if (cleanLine.isEmpty()) return
+
+        // Regex para FFUF: captura el path y los metadatos
+        val ffufRegex = Regex("""^([^\s]+)\s+\[Status:\s+(\d+),\s+Size:\s+(\d+),\s+Words:\s+(\d+),\s+Lines:\s+(\d+).*\]""")
+        val match = ffufRegex.find(cleanLine)
+        
+        if (match != null) {
+            try {
+                val path = match.groupValues[1]
+                val status = match.groupValues[2].toInt()
+                val size = match.groupValues[3].toLong()
+                val words = match.groupValues[4].toInt()
+                val lines = match.groupValues[5].toInt()
+                
+                if (status in 200..399 || status == 401 || status == 403) {
+                    val fullUrl = if (fuzzTarget.contains("FUZZ")) fuzzTarget.replace("FUZZ", path) else "$fuzzTarget/$path"
+                    val finding = Finding(fullUrl, status, size, words, lines)
+                    viewModelScope.launch(Dispatchers.Main) {
+                        staticFindings.add(0, finding)
+                        progressTested++
                     }
-                    logs.add("[INFO] Wordlist copied: $fileName")
+                    return
                 }
-            }
-        } catch (e: Exception) {
-            logs.add("[ERROR] Failed to copy assets: ${e.message}")
+            } catch (e: Exception) {}
         }
+
+        if (cleanLine.contains("Status: 404") || cleanLine.contains("404 Not Found")) {
+            viewModelScope.launch(Dispatchers.Main) { progressTested++ }
+            return
+        }
+
+        logs.add(cleanLine)
+        if (logs.size > 1000) logs.removeAt(0)
     }
 
     fun runFuzz(useRoot: Boolean) {
         if (isRunning) return
+        // No borramos findings aquí para que persistan
+        progressTested = 0
+        ledState = "RUNNING"
         
         val termuxGoBin = "/data/data/com.termux/files/home/go/bin"
         val fullCmd = when (fuzzTool) {
@@ -163,6 +160,8 @@ class HexViewModel(application: Application) : AndroidViewModel(application) {
 
     fun runPassAudit(useRoot: Boolean) {
         if (isRunning || !passAuth) return
+        // No borramos findings aquí para que persistan
+        ledState = "RUNNING"
         val cmd = "hydra -L $passUserlist -P $passPasslist $passTarget $passService"
         execute(cmd, useRoot)
     }
@@ -173,18 +172,78 @@ class HexViewModel(application: Application) : AndroidViewModel(application) {
             logs.add("[INFO] Starting: $cmd")
             shellExecutor.executeCommand(cmd, useRoot)
             isRunning = false
-            logs.add("[INFO] Finished execution")
+            ledState = "FINISHED"
+            logs.add("[SUCCESS] Finished execution")
         }
     }
 
     fun stop() {
         shellExecutor.stop()
         isRunning = false
+        ledState = "FINISHED"
         logs.add("[INFO] Stopped by user")
     }
 
     fun clearLogs() {
         logs.clear()
+    }
+
+    fun clearFindings() {
+        staticFindings.clear()
+        progressTested = 0
+    }
+
+    fun generateWordlist() {
+        viewModelScope.launch {
+            isRunning = true
+            logs.add("[INFO] Starting Wordlist Generation...")
+            try {
+                val inputFile = File(wlBaseFile)
+                if (!inputFile.exists()) {
+                    logs.add("[ERROR] Input file does not exist: $wlBaseFile")
+                    return@launch
+                }
+                val outputFile = File(baseDir, "generated_${System.currentTimeMillis()}.txt")
+                val prefixes = wlPrefixes.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                val suffixes = wlSuffixes.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                var total = 0
+                outputFile.bufferedWriter().use { writer ->
+                    inputFile.bufferedReader().forEachLine { line ->
+                        val word = line.trim()
+                        if (word.isNotEmpty()) {
+                            val variants = wordlistGenerator.transformWord(word, wlCase, wlLeet, prefixes, suffixes, wlNumbers)
+                            variants.forEach {
+                                writer.write(it); writer.newLine()
+                                total++
+                            }
+                        }
+                    }
+                }
+                logs.add("[SUCCESS] Wordlist generated: ${outputFile.name} ($total lines)")
+            } catch (e: Exception) {
+                logs.add("[ERROR] ${e.message}")
+            } finally {
+                isRunning = false
+            }
+        }
+    }
+
+    private fun copyAssetsToStorage() {
+        try {
+            val assets = getApplication<Application>().assets
+            val files = assets.list("wordlists") ?: return
+            files.forEach { fileName ->
+                val outFile = File(wordlistsDir, fileName)
+                if (!outFile.exists()) {
+                    assets.open("wordlists/$fileName").use { input ->
+                        outFile.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    logs.add("[INFO] Wordlist copied: $fileName")
+                }
+            }
+        } catch (e: Exception) {
+            logs.add("[ERROR] Failed to copy assets: ${e.message}")
+        }
     }
 
     fun installTools() {

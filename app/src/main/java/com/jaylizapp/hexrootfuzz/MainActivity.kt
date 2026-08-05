@@ -1,13 +1,21 @@
 package com.jaylizapp.hexrootfuzz
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,6 +24,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -33,7 +43,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -43,18 +52,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.jaylizapp.hexrootfuzz.ui.theme.*
-
-import android.Manifest
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
-import android.os.Environment
-import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.jaylizapp.hexrootfuzz.ui.theme.*
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -94,19 +96,50 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@Composable
+fun StatusLed(state: String) {
+    val infiniteTransition = rememberInfiniteTransition(label = "led")
+    val alpha by infiniteTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(500, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "blink"
+    )
+
+    val color = when (state) {
+        "READY" -> Color(0xFF9C27B0) // Morado
+        "RUNNING" -> Color(0xFFFFEB3B) // Amarillo
+        "FINISHED" -> Color.Red
+        else -> Color.Gray
+    }
+
+    val finalAlpha = if (state == "RUNNING") alpha else 1f
+
+    Box(
+        modifier = Modifier
+            .size(16.dp)
+            .background(color.copy(alpha = finalAlpha), androidx.compose.foundation.shape.CircleShape)
+            .border(1.dp, color, androidx.compose.foundation.shape.CircleShape)
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HexApp(viewModel: HexViewModel = viewModel()) {
-    var selectedTab by remember { mutableIntStateOf(0) }
-    var showMenu by remember { mutableStateOf(false) }
     val tabs = listOf("Fuzzing", "Password", "Wordlist", "Logs")
+    val pagerState = rememberPagerState(pageCount = { tabs.size })
+    val coroutineScope = rememberCoroutineScope()
+    
+    var showMenu by remember { mutableStateOf(false) }
     val isDarkMode = viewModel.isDarkMode
 
     val currentAccent = if (isDarkMode) HexAccent else LightAccent
     val currentBg = if (isDarkMode) HexBg else LightBg
     val currentPanel = if (isDarkMode) HexPanel else Color.White
     val currentText = if (isDarkMode) Color.White else Color.Black
-    val currentAccentLow = if (isDarkMode) HexAccentLow else LightAccentLow
 
     val titleShadow = Shadow(
         color = Color.Black.copy(alpha = 0.5f),
@@ -145,11 +178,11 @@ fun HexApp(viewModel: HexViewModel = viewModel()) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp)
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        Text(text = hexTitle, fontSize = 22.sp)
+                        Text(text = hexTitle, fontSize = 24.sp)
                     }
                     Box {
                         IconButton(onClick = { showMenu = true }) {
@@ -181,7 +214,7 @@ fun HexApp(viewModel: HexViewModel = viewModel()) {
         },
         bottomBar = {
             PrimaryTabRow(
-                selectedTabIndex = selectedTab,
+                selectedTabIndex = pagerState.currentPage,
                 containerColor = currentBg,
                 contentColor = currentAccent,
                 modifier = Modifier.navigationBarsPadding(),
@@ -189,8 +222,12 @@ fun HexApp(viewModel: HexViewModel = viewModel()) {
             ) {
                 tabs.forEachIndexed { index, title ->
                     Tab(
-                        selected = selectedTab == index,
-                        onClick = { selectedTab = index },
+                        selected = pagerState.currentPage == index,
+                        onClick = { 
+                            coroutineScope.launch {
+                                pagerState.animateScrollToPage(index)
+                            }
+                        },
                         text = { 
                             Text(
                                 title, 
@@ -208,15 +245,22 @@ fun HexApp(viewModel: HexViewModel = viewModel()) {
         containerColor = currentBg
     ) { innerPadding ->
         Column(modifier = Modifier.padding(innerPadding).fillMaxSize().background(currentBg)) {
-            Box(modifier = Modifier.weight(1f)) {
-                when (selectedTab) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.Top
+            ) { page ->
+                when (page) {
                     0 -> FuzzingScreen(viewModel)
                     1 -> PasswordScreen(viewModel)
                     2 -> WordlistScreen(viewModel)
                     3 -> LogsScreen(viewModel)
                 }
             }
-            ConsoleSection(viewModel)
+            
+            if (viewModel.findings.isNotEmpty()) {
+                FindingsSection(viewModel)
+            }
         }
     }
 }
@@ -351,12 +395,24 @@ fun ToolSelector(selectedTool: String, isDarkMode: Boolean, onToolSelected: (Str
 }
 
 @Composable
+fun ThemeToggle(vm: HexViewModel) {
+    val accent = if (vm.isDarkMode) HexAccent else LightAccent
+    IconButton(onClick = { vm.isDarkMode = !vm.isDarkMode }) {
+        Icon(
+            Icons.Default.DarkMode,
+            contentDescription = "Toggle Theme",
+            tint = accent
+        )
+    }
+}
+
+@Composable
 fun FuzzingScreen(vm: HexViewModel) {
     val isDarkMode = vm.isDarkMode
     val accent = if (isDarkMode) HexAccent else LightAccent
     val textColor = if (isDarkMode) HexWhite else Color.Black
 
-    Column(modifier = Modifier.padding(14.dp).fillMaxSize().verticalScroll(rememberScrollState())) {
+    Column(modifier = Modifier.padding(16.dp).fillMaxSize().verticalScroll(rememberScrollState())) {
         HexInput(
             value = vm.fuzzTarget,
             onValueChange = { vm.fuzzTarget = it },
@@ -391,13 +447,7 @@ fun FuzzingScreen(vm: HexViewModel) {
                 Text("Tool: ", color = textColor, fontFamily = FontFamily.Monospace)
                 ToolSelector(vm.fuzzTool, isDarkMode) { vm.fuzzTool = it }
             }
-            IconButton(onClick = { vm.isDarkMode = !vm.isDarkMode }) {
-                Icon(
-                    Icons.Default.DarkMode,
-                    contentDescription = "Toggle Theme",
-                    tint = accent
-                )
-            }
+            ThemeToggle(vm)
         }
         Spacer(modifier = Modifier.height(20.dp))
         ControlButtons(vm, onRunRoot = { vm.runFuzz(true) }, onRunNoRoot = { vm.runFuzz(false) })
@@ -410,7 +460,7 @@ fun PasswordScreen(vm: HexViewModel) {
     val accent = if (isDarkMode) HexAccent else LightAccent
     val textColor = if (isDarkMode) HexWhite else Color.Black
 
-    Column(modifier = Modifier.padding(14.dp).fillMaxSize().verticalScroll(rememberScrollState())) {
+    Column(modifier = Modifier.padding(16.dp).fillMaxSize().verticalScroll(rememberScrollState())) {
         HexInput(
             value = vm.passTarget,
             onValueChange = { vm.passTarget = it },
@@ -527,85 +577,66 @@ fun LogsScreen(vm: HexViewModel) {
     val bg = if (isDarkMode) HexBg else LightBg
     val panel = if (isDarkMode) HexPanel else Color.White
     val accent = if (isDarkMode) HexAccent else LightAccent
+    val accentLow = if (isDarkMode) HexAccentLow else LightAccentLow
     val okColor = if (isDarkMode) HexOk else Color(0xFF2E7D32)
 
     Column(modifier = Modifier.fillMaxSize().background(bg)) {
-        Row(modifier = Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.End) {
-            HexButton(
-                text = "Clear",
-                icon = Icons.Default.Delete,
-                accent = Color.Gray,
-                accentLow = Color.DarkGray,
-                panel = panel,
-                onClick = { vm.clearLogs() }
-            )
-        }
-        LazyColumn(modifier = Modifier.fillMaxSize().padding(5.dp)) {
-            items(vm.logs) { log ->
-                Text(
-                    text = log,
-                    color = when {
-                        log.startsWith("[ERROR]") -> accent
-                        log.startsWith("[INFO]") -> if (isDarkMode) Color.Cyan else Color(0xFF0056D2)
-                        log.startsWith("[SUCCESS]") -> okColor
-                        else -> okColor.copy(alpha = 0.8f)
-                    },
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(8.dp), 
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HexButton(
+                    text = "ROOT",
+                    icon = Icons.Default.Security,
+                    accent = accent,
+                    accentLow = accentLow,
+                    panel = panel,
+                    onClick = { vm.runFuzz(true) }
+                )
+                HexButton(
+                    text = "STOP",
+                    icon = Icons.Default.Stop,
+                    isError = true,
+                    accent = accent,
+                    accentLow = accentLow,
+                    panel = panel,
+                    onClick = { vm.stop() }
+                )
+            }
+            
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusLed(vm.ledState)
+                Spacer(Modifier.width(12.dp))
+                HexButton(
+                    text = "Clear",
+                    icon = Icons.Default.Delete,
+                    accent = Color.Gray,
+                    accentLow = Color.DarkGray,
+                    panel = panel,
+                    onClick = { vm.clearLogs() }
                 )
             }
         }
-    }
-}
-
-@Composable
-fun ConsoleSection(vm: HexViewModel) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val isDarkMode = vm.isDarkMode
-    val terminalBg = if (isDarkMode) HexBg else Color(0xFFE8EAF6) 
-    val currentAccent = if (isDarkMode) HexAccent else LightAccent
-    val currentAccentLow = if (isDarkMode) HexAccentLow else LightAccentLow
-    val currentOk = if (isDarkMode) HexOk else Color(0xFF2E7D32)
-    
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(300.dp)
-            .background(terminalBg, RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-            .border(1.dp, currentAccentLow, RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-            .padding(1.dp)
-            .clickable {
-                val fullLog = vm.logs.joinToString("\n")
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                val clip = ClipData.newPlainText("HexLogs", fullLog)
-                clipboard.setPrimaryClip(clip)
-                Toast.makeText(context, "Logs copied to clipboard", Toast.LENGTH_SHORT).show()
-            }
-    ) {
-        Box(modifier = Modifier.fillMaxSize().background(
-            Brush.verticalGradient(listOf(
-                if (isDarkMode) Color.Black.copy(0.2f) else Color.White.copy(0.3f), 
-                terminalBg
-            ))
-        ))
         
-        Column(modifier = Modifier.fillMaxSize().padding(4.dp)) {
-            Text("CONSOLE OUTPUT (Click to Copy)", color = currentAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-            HorizontalDivider(color = currentAccentLow, thickness = 1.dp, modifier = Modifier.padding(vertical = 4.dp))
-            
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(8.dp)
+                .background(if (isDarkMode) Color.Black else Color(0xFFE8EAF6), RoundedCornerShape(8.dp))
+                .border(1.dp, accentLow.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+        ) {
             SelectionContainer {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(modifier = Modifier.fillMaxSize().padding(8.dp)) {
                     items(vm.logs) { log ->
                         Text(
                             text = log,
                             color = when {
-                                log.startsWith("!") -> currentAccent
-                                log.startsWith("[ERROR]") -> currentAccent
-                                log.startsWith("[SUCCESS]") -> currentOk
-                                log.startsWith("[#]") -> if (isDarkMode) Color.Cyan else Color(0xFF0056D2)
-                                log.startsWith("[✔]") -> currentOk
+                                log.startsWith("[ERROR]") -> accent
                                 log.startsWith("[INFO]") -> if (isDarkMode) Color.Cyan else Color(0xFF0056D2)
-                                else -> if (isDarkMode) HexOk.copy(alpha = 0.8f) else Color.Black.copy(alpha = 0.8f)
+                                log.startsWith("[SUCCESS]") -> okColor
+                                else -> if (isDarkMode) okColor.copy(alpha = 0.8f) else Color.Black.copy(alpha = 0.8f)
                             },
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp
@@ -614,6 +645,129 @@ fun ConsoleSection(vm: HexViewModel) {
                 }
             }
         }
+    }
+}
+
+@Composable
+fun FindingsSection(vm: HexViewModel) {
+    val isDarkMode = vm.isDarkMode
+    val accent = if (isDarkMode) HexAccent else LightAccent
+    val panel = if (isDarkMode) HexPanel else Color(0xFFF5F5F5)
+    
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .background(panel, RoundedCornerShape(8.dp))
+            .border(1.dp, accent.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
+            .padding(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Radar, contentDescription = null, modifier = Modifier.size(14.dp), tint = accent)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "FINDINGS (${vm.findings.size})", 
+                    color = accent, 
+                    fontWeight = FontWeight.Bold, 
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Tested: ${vm.progressTested}", 
+                    color = if (isDarkMode) Color.White.copy(0.7f) else Color.Gray,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+                Spacer(Modifier.width(8.dp))
+                IconButton(
+                    onClick = { vm.clearFindings() },
+                    modifier = Modifier.size(24.dp)
+                ) {
+                    Icon(
+                        Icons.Default.DeleteSweep,
+                        contentDescription = "Clear Findings",
+                        tint = accent.copy(alpha = 0.7f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+        
+        Spacer(modifier = Modifier.height(4.dp))
+        
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 200.dp) // Limitamos la altura para que no pise botones de arriba
+        ) {
+            items(vm.findings) { finding ->
+                FindingItem(finding, isDarkMode)
+            }
+        }
+    }
+}
+
+@Composable
+fun FindingItem(finding: Finding, isDarkMode: Boolean) {
+    val statusColor = when (finding.status) {
+        200 -> HexOk
+        in 300..399 -> Color(0xFFFFC107)
+        403 -> Color.Red
+        401 -> Color(0xFF2196F3)
+        else -> Color.Gray
+    }
+    
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .clickable {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = ClipData.newPlainText("HexURL", finding.url)
+                clipboard.setPrimaryClip(clip)
+                Toast.makeText(context, "URL copied", Toast.LENGTH_SHORT).show()
+            },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .background(statusColor, RoundedCornerShape(2.dp))
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = "[${finding.status}]",
+            color = statusColor,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = finding.url,
+            color = if (isDarkMode) Color.White else Color.Black,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+            fontFamily = FontFamily.Monospace
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = "sz:${finding.size}",
+            color = Color.Gray,
+            fontSize = 10.sp,
+            fontFamily = FontFamily.Monospace
+        )
     }
 }
 
