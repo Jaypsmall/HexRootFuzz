@@ -25,12 +25,27 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = HexText,
 )
 
+private val LightColorScheme = lightColorScheme(
+    primary = LightAccent,
+    secondary = Color.White,
+    tertiary = LightAccentLow,
+    background = LightBg,
+    surface = Color.White,
+    onPrimary = Color.White,
+    onSecondary = Color.Black,
+    onTertiary = Color.Black,
+    onBackground = Color.Black,
+    onSurface = Color.Black,
+)
+
 @Composable
 fun HexRootFuzzTheme(
+    darkTheme: Boolean = true,
     content: @Composable () -> Unit
 ) {
+    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
     MaterialTheme(
-        colorScheme = DarkColorScheme,
+        colorScheme = colorScheme,
         typography = Typography,
         content = content
     )

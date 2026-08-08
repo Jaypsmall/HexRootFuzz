@@ -13,6 +13,7 @@ import android.os.Environment
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.*
@@ -64,8 +65,9 @@ class MainActivity : ComponentActivity() {
         checkPermissions()
         enableEdgeToEdge()
         setContent {
-            HexRootFuzzTheme {
-                HexApp()
+            val viewModel: HexViewModel = viewModel()
+            HexRootFuzzTheme(darkTheme = viewModel.isDarkMode) {
+                HexApp(viewModel)
             }
         }
     }
@@ -132,9 +134,23 @@ fun HexApp(viewModel: HexViewModel = viewModel()) {
     val tabs = listOf("Fuzzing", "Password", "Wordlist", "Logs")
     val pagerState = rememberPagerState(pageCount = { tabs.size })
     val coroutineScope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     
     var showMenu by remember { mutableStateOf(false) }
     val isDarkMode = viewModel.isDarkMode
+
+    // Sincronizar colores de las barras del sistema (Iconos claros en modo dark, oscuros en light)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    SideEffect {
+        val activity = context as ComponentActivity
+        activity.enableEdgeToEdge(
+            statusBarStyle = if (isDarkMode) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            }
+        )
+    }
 
     val currentAccent = if (isDarkMode) HexAccent else LightAccent
     val currentBg = if (isDarkMode) HexBg else LightBg
@@ -165,101 +181,267 @@ fun HexApp(viewModel: HexViewModel = viewModel()) {
         withStyle(style = capsStyle) { append("HEX ") }
         withStyle(style = capsStyle) { append("ROOT ") }
         withStyle(style = themeStyle) { append("FUZZ") }
-        withStyle(style = themeStyle) { append(" 😈") }
     }
 
-    Scaffold(
-        topBar = {
-            Surface(
-                color = currentBg,
-                modifier = Modifier.statusBarsPadding()
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = currentBg,
+                drawerContentColor = currentText,
+                modifier = Modifier.width(300.dp),
+                windowInsets = WindowInsets(0, 0, 0, 0) // Desactivamos insets automáticos para mayor control
             ) {
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .height(200.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(currentAccent.copy(alpha = 0.15f), Color.Transparent)
+                            )
+                        )
+                        .statusBarsPadding(), // Empuja el contenido debajo de la barra de notificaciones
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        Text(text = hexTitle, fontSize = 24.sp)
-                    }
-                    Box {
-                        IconButton(onClick = { showMenu = true }) {
-                            Icon(Icons.Default.Settings, contentDescription = "Settings", tint = currentAccent)
-                        }
-                        DropdownMenu(
-                            expanded = showMenu,
-                            onDismissRequest = { showMenu = false },
-                            modifier = Modifier.background(currentPanel)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Surface(
+                            modifier = Modifier.size(64.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            color = currentAccent.copy(alpha = 0.1f),
+                            border = BorderStroke(1.dp, currentAccent)
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("Limpiar Consola", color = currentText, fontFamily = FontFamily.Monospace) },
-                                onClick = {
-                                    viewModel.clearLogs()
-                                    showMenu = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Instalar Herramientas", color = currentText, fontFamily = FontFamily.Monospace) },
-                                onClick = {
-                                    viewModel.installTools()
-                                    showMenu = false
-                                }
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Text("😈", fontSize = 32.sp)
+                            }
                         }
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            "HEX ROOT",
+                            color = currentAccent,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Black,
+                            fontFamily = FontFamily.Monospace,
+                            letterSpacing = 2.sp
+                        )
+                        Text(
+                            "FUZZ PRO",
+                            color = currentText,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            letterSpacing = 1.sp
+                        )
                     }
                 }
-            }
-        },
-        bottomBar = {
-            PrimaryTabRow(
-                selectedTabIndex = pagerState.currentPage,
-                containerColor = currentBg,
-                contentColor = currentAccent,
-                modifier = Modifier.navigationBarsPadding(),
-                divider = {}
-            ) {
-                tabs.forEachIndexed { index, title ->
-                    Tab(
-                        selected = pagerState.currentPage == index,
-                        onClick = { 
-                            coroutineScope.launch {
-                                pagerState.animateScrollToPage(index)
-                            }
-                        },
-                        text = { 
-                            Text(
-                                title, 
-                                fontFamily = FontFamily.Monospace, 
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Visible
-                            ) 
+                HorizontalDivider(color = currentAccent.copy(alpha = 0.3f))
+                
+                NavigationDrawerItem(
+                    label = { Text("Fuzzing", fontFamily = FontFamily.Monospace) },
+                    selected = pagerState.currentPage == 0,
+                    onClick = {
+                        coroutineScope.launch { 
+                            pagerState.animateScrollToPage(0)
+                            drawerState.close()
                         }
+                    },
+                    icon = { Icon(Icons.Default.Language, contentDescription = null) },
+                    colors = NavigationDrawerItemDefaults.colors(
+                        selectedContainerColor = currentAccent.copy(alpha = 0.1f),
+                        selectedTextColor = currentAccent,
+                        selectedIconColor = currentAccent,
+                        unselectedTextColor = currentText,
+                        unselectedIconColor = currentText.copy(alpha = 0.6f)
+                    )
+                )
+                NavigationDrawerItem(
+                    label = { Text("Password Audit", fontFamily = FontFamily.Monospace) },
+                    selected = pagerState.currentPage == 1,
+                    onClick = {
+                        coroutineScope.launch { 
+                            pagerState.animateScrollToPage(1)
+                            drawerState.close()
+                        }
+                    },
+                    icon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                    colors = NavigationDrawerItemDefaults.colors(
+                        selectedContainerColor = currentAccent.copy(alpha = 0.1f),
+                        selectedTextColor = currentAccent,
+                        selectedIconColor = currentAccent,
+                        unselectedTextColor = currentText,
+                        unselectedIconColor = currentText.copy(alpha = 0.6f)
+                    )
+                )
+                NavigationDrawerItem(
+                    label = { Text("Wordlist Pro", fontFamily = FontFamily.Monospace) },
+                    selected = pagerState.currentPage == 2,
+                    onClick = {
+                        coroutineScope.launch { 
+                            pagerState.animateScrollToPage(2)
+                            drawerState.close()
+                        }
+                    },
+                    icon = { Icon(Icons.Default.AutoFixHigh, contentDescription = null) },
+                    colors = NavigationDrawerItemDefaults.colors(
+                        selectedContainerColor = currentAccent.copy(alpha = 0.1f),
+                        selectedTextColor = currentAccent,
+                        selectedIconColor = currentAccent,
+                        unselectedTextColor = currentText,
+                        unselectedIconColor = currentText.copy(alpha = 0.6f)
+                    )
+                )
+                NavigationDrawerItem(
+                    label = { Text("Logs & Console", fontFamily = FontFamily.Monospace) },
+                    selected = pagerState.currentPage == 3,
+                    onClick = {
+                        coroutineScope.launch { 
+                            pagerState.animateScrollToPage(3)
+                            drawerState.close()
+                        }
+                    },
+                    icon = { Icon(Icons.Default.Terminal, contentDescription = null) },
+                    colors = NavigationDrawerItemDefaults.colors(
+                        selectedContainerColor = currentAccent.copy(alpha = 0.1f),
+                        selectedTextColor = currentAccent,
+                        selectedIconColor = currentAccent,
+                        unselectedTextColor = currentText,
+                        unselectedIconColor = currentText.copy(alpha = 0.6f)
+                    )
+                )
+                
+                NavigationDrawerItem(
+                    label = { Text(if(isDarkMode) "Light Mode" else "Dark Mode", fontFamily = FontFamily.Monospace) },
+                    selected = false,
+                    onClick = { viewModel.isDarkMode = !viewModel.isDarkMode },
+                    icon = { Icon(Icons.Default.DarkMode, contentDescription = null) },
+                    colors = NavigationDrawerItemDefaults.colors(
+                        unselectedTextColor = currentText,
+                        unselectedIconColor = currentAccent
+                    )
+                )
+                
+                Spacer(modifier = Modifier.weight(1f))
+                
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp)
+                        .navigationBarsPadding(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        "HexRootFuzz v1.0.1",
+                        color = currentText.copy(alpha = 0.5f),
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "Created by JAYLIZ with ❤️",
+                        color = currentText.copy(alpha = 0.4f),
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace
                     )
                 }
             }
-        },
-        containerColor = currentBg
-    ) { innerPadding ->
-        Column(modifier = Modifier.padding(innerPadding).fillMaxSize().background(currentBg)) {
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.Top
-            ) { page ->
-                when (page) {
-                    0 -> FuzzingScreen(viewModel)
-                    1 -> PasswordScreen(viewModel)
-                    2 -> WordlistScreen(viewModel)
-                    3 -> LogsScreen(viewModel)
+        }
+    ) {
+        Scaffold(
+            topBar = {
+                Surface(
+                    color = currentBg,
+                    modifier = Modifier.statusBarsPadding()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { coroutineScope.launch { drawerState.open() } }) {
+                            Icon(Icons.Default.Menu, contentDescription = "Menu", tint = currentAccent)
+                        }
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            Text(text = hexTitle, fontSize = 24.sp)
+                        }
+                        Box {
+                            IconButton(onClick = { showMenu = true }) {
+                                Icon(Icons.Default.Settings, contentDescription = "Settings", tint = currentAccent)
+                            }
+                            DropdownMenu(
+                                expanded = showMenu,
+                                onDismissRequest = { showMenu = false },
+                                modifier = Modifier.background(currentPanel)
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Limpiar Consola", color = currentText, fontFamily = FontFamily.Monospace) },
+                                    onClick = {
+                                        viewModel.clearLogs()
+                                        showMenu = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Instalar Herramientas", color = currentText, fontFamily = FontFamily.Monospace) },
+                                    onClick = {
+                                        viewModel.installTools()
+                                        showMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
-            }
-            
-            if (viewModel.findings.isNotEmpty()) {
-                FindingsSection(viewModel)
+            },
+            bottomBar = {
+                PrimaryTabRow(
+                    selectedTabIndex = pagerState.currentPage,
+                    containerColor = currentBg,
+                    contentColor = currentAccent,
+                    modifier = Modifier.navigationBarsPadding(),
+                    divider = {}
+                ) {
+                    tabs.forEachIndexed { index, title ->
+                        Tab(
+                            selected = pagerState.currentPage == index,
+                            onClick = { 
+                                coroutineScope.launch {
+                                    pagerState.animateScrollToPage(index)
+                                }
+                            },
+                            text = { 
+                                Text(
+                                    title, 
+                                    fontFamily = FontFamily.Monospace, 
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Visible
+                                ) 
+                            }
+                        )
+                    }
+                }
+            },
+            containerColor = currentBg
+        ) { innerPadding ->
+            Column(modifier = Modifier.padding(innerPadding).fillMaxSize().background(currentBg)) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.Top
+                ) { page ->
+                    when (page) {
+                        0 -> FuzzingScreen(viewModel)
+                        1 -> PasswordScreen(viewModel)
+                        2 -> WordlistScreen(viewModel)
+                        3 -> LogsScreen(viewModel)
+                    }
+                }
+                
+                if (viewModel.findings.isNotEmpty()) {
+                    FindingsSection(viewModel)
+                }
             }
         }
     }
