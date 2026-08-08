@@ -58,6 +58,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.jaylizapp.hexrootfuzz.ui.theme.*
 import kotlinx.coroutines.launch
+import androidx.core.net.toUri
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,7 +79,8 @@ class MainActivity : ComponentActivity() {
                 try {
                     val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
                     intent.addCategory("android.intent.category.DEFAULT")
-                    intent.data = Uri.parse(String.format("package:%s", applicationContext.packageName))
+                    intent.data =
+                        String.format("package:%s", applicationContext.packageName).toUri()
                     startActivity(intent)
                 } catch (e: Exception) {
                     val intent = Intent()
@@ -131,7 +133,7 @@ fun StatusLed(state: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HexApp(viewModel: HexViewModel = viewModel()) {
-    val tabs = listOf("Fuzzing", "Password", "Wordlist", "Logs")
+    val tabs = listOf("Fuzzing", "Password", "Wordlist", "Portal", "Logs")
     val pagerState = rememberPagerState(pageCount = { tabs.size })
     val coroutineScope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -291,11 +293,29 @@ fun HexApp(viewModel: HexViewModel = viewModel()) {
                     )
                 )
                 NavigationDrawerItem(
-                    label = { Text("Logs & Console", fontFamily = FontFamily.Monospace) },
+                    label = { Text("Portal Final", fontFamily = FontFamily.Monospace) },
                     selected = pagerState.currentPage == 3,
                     onClick = {
                         coroutineScope.launch { 
                             pagerState.animateScrollToPage(3)
+                            drawerState.close()
+                        }
+                    },
+                    icon = { Icon(Icons.Default.AllInclusive, contentDescription = null) },
+                    colors = NavigationDrawerItemDefaults.colors(
+                        selectedContainerColor = currentAccent.copy(alpha = 0.1f),
+                        selectedTextColor = currentAccent,
+                        selectedIconColor = currentAccent,
+                        unselectedTextColor = currentText,
+                        unselectedIconColor = currentText.copy(alpha = 0.6f)
+                    )
+                )
+                NavigationDrawerItem(
+                    label = { Text("Logs & Console", fontFamily = FontFamily.Monospace) },
+                    selected = pagerState.currentPage == 4,
+                    onClick = {
+                        coroutineScope.launch { 
+                            pagerState.animateScrollToPage(4)
                             drawerState.close()
                         }
                     },
@@ -435,7 +455,8 @@ fun HexApp(viewModel: HexViewModel = viewModel()) {
                         0 -> FuzzingScreen(viewModel)
                         1 -> PasswordScreen(viewModel)
                         2 -> WordlistScreen(viewModel)
-                        3 -> LogsScreen(viewModel)
+                        3 -> PortalScreen(viewModel)
+                        4 -> LogsScreen(viewModel)
                     }
                 }
                 
@@ -754,6 +775,88 @@ fun WordlistScreen(vm: HexViewModel) {
 }
 
 @Composable
+fun PortalScreen(vm: HexViewModel) {
+    val isDarkMode = vm.isDarkMode
+    val accent = if (isDarkMode) HexAccent else LightAccent
+    val textColor = if (isDarkMode) HexWhite else Color.Black
+    val panel = if (isDarkMode) HexPanel else Color.White
+
+    Column(
+        modifier = Modifier
+            .padding(16.dp)
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Surface(
+            modifier = Modifier.size(120.dp),
+            shape = RoundedCornerShape(60.dp),
+            color = accent.copy(alpha = 0.1f),
+            border = BorderStroke(2.dp, accent)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text("🔱", fontSize = 64.sp)
+            }
+        }
+        
+        Spacer(Modifier.height(24.dp))
+        
+        Text(
+            "PORTAL FINAL",
+            color = accent,
+            fontSize = 28.sp,
+            fontWeight = FontWeight.Black,
+            fontFamily = FontFamily.Monospace,
+            letterSpacing = 4.sp
+        )
+        
+        Text(
+            "Evolutionary Mutation & Adaptive Strike",
+            color = textColor.copy(alpha = 0.6f),
+            fontSize = 12.sp,
+            fontFamily = FontFamily.Monospace,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
+
+        Spacer(Modifier.height(32.dp))
+
+        HexInput(
+            value = vm.fuzzTarget,
+            onValueChange = { vm.fuzzTarget = it },
+            label = "TARGET (Host/IP)",
+            icon = Icons.Default.GpsFixed,
+            accent = accent,
+            isDarkMode = isDarkMode
+        )
+
+        Spacer(Modifier.height(40.dp))
+
+        HexButton(
+            text = if (vm.isPortalRunning) "CLOSING PORTAL..." else "OPEN PORTAL FINAL",
+            icon = Icons.Default.AllInclusive,
+            accent = accent,
+            accentLow = if (isDarkMode) HexAccentLow else LightAccentLow,
+            panel = panel,
+            onClick = { if (!vm.isPortalRunning) vm.runPortalFinal() else vm.stopPortal() }
+        )
+
+        if (vm.isPortalRunning) {
+            Spacer(Modifier.height(16.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusLed("RUNNING")
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    "Satan is pleased with your progress...",
+                    color = textColor.copy(alpha = 0.5f),
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun LogsScreen(vm: HexViewModel) {
     val isDarkMode = vm.isDarkMode
     val bg = if (isDarkMode) HexBg else LightBg
@@ -770,12 +873,15 @@ fun LogsScreen(vm: HexViewModel) {
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HexButton(
-                    text = "ROOT",
+                    text = "RUN ROOT",
                     icon = Icons.Default.Security,
                     accent = accent,
                     accentLow = accentLow,
                     panel = panel,
-                    onClick = { vm.runFuzz(true) }
+                    onClick = { 
+                        if (vm.isPortalRunning) vm.runPortalFinal() // Re-lanzar si es necesario o manejar por separado
+                        else vm.runFuzz(true) 
+                    }
                 )
                 HexButton(
                     text = "STOP",
@@ -784,7 +890,9 @@ fun LogsScreen(vm: HexViewModel) {
                     accent = accent,
                     accentLow = accentLow,
                     panel = panel,
-                    onClick = { vm.stop() }
+                    onClick = { 
+                        vm.abortExecution()
+                    }
                 )
             }
             
@@ -995,7 +1103,7 @@ fun ControlButtons(vm: HexViewModel, onRunRoot: () -> Unit, onRunNoRoot: () -> U
                 accent = accent,
                 accentLow = accentLow,
                 panel = panel,
-                onClick = { vm.stop() }
+                onClick = { vm.abortExecution() }
             )
         }
     }
