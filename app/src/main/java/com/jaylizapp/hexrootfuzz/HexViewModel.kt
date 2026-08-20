@@ -163,7 +163,7 @@ class HexViewModel(application: Application) : AndroidViewModel(application) {
         progressTested = 0
         ledState = "RUNNING"
         
-        val termuxGoBin = "/data/data/com.termux/files/home/go/bin"
+        val termuxGoBin = $$"/data/data/com.termux/files/home/go/bin"
         val fullCmd = when (fuzzTool) {
             "ffuf" -> "$termuxGoBin/ffuf -w $fuzzWordlist -u $fuzzTarget $fuzzOptions"
             "gobuster" -> "gobuster dir -w $fuzzWordlist -u $fuzzTarget $fuzzOptions"
