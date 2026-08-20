@@ -58,6 +58,8 @@ class HexViewModel(application: Application) : AndroidViewModel(application) {
     var isPortalRunning by mutableStateOf(false)
         private set
 
+    var portalType by mutableStateOf("ABYSSAL") // ABYSSAL, CHAOS, VOID
+
     // LED States: READY (Purple), RUNNING (Yellow Blink), FINISHED (Red)
     var ledState by mutableStateOf("READY")
 
@@ -205,7 +207,7 @@ class HexViewModel(application: Application) : AndroidViewModel(application) {
             ledState = "RUNNING"
             staticFindings.clear()
             progressTested = 0
-            logs.add("🔱 PORTAL FINAL ABIERTO SOBRE: $target")
+            logs.add("🔱 PORTAL [$portalType] ABIERTO SOBRE: $target")
 
             // === Fingerprinting demoníaco ===
             val techSignatures = mapOf(
@@ -232,17 +234,30 @@ class HexViewModel(application: Application) : AndroidViewModel(application) {
                 logs.add("🔥 Tecnologías detectadas: ${detected.joinToString(", ")}")
             }
 
-            // === Mutador Genético Evolutivo ===
-            val basePayloads = listOf("admin", "login", "config", "backup", "shell", "root", "server", "debug")
+            // === Mutador Genético Evolutivo Basado en Tipo ===
+            val basePayloads = when(portalType) {
+                "ABYSSAL" -> listOf("admin", "login", "config", "backup", "shell", "root", "server", "debug")
+                "CHAOS" -> listOf(".env", "composer.json", "package.json", ".git/config", "Dockerfile", "config.php", "settings.py")
+                "VOID" -> listOf("api/v1", "v2", "swagger", "graphql", "rest", "internal", "metrics", "health")
+                else -> listOf("index", "home")
+            }
+
             val evolved = mutableListOf<String>()
-            repeat(150) {
+            val iterations = if (portalType == "CHAOS") 250 else 150
+            repeat(iterations) {
                 evolved.add(mutate(basePayloads.random()))
             }
 
-            val wafBypass = listOf("%2e/", "..%2F", "%2e%2e%2f", ";%0aid", "|id", "$(id)", "`id`")
+            val wafBypass = when(portalType) {
+                "ABYSSAL" -> listOf("%2e/", "..%2F", "%2e%2e%2f", ";%0aid", "|id", "$(id)", "`id`")
+                "CHAOS" -> listOf(".%2e/", "....//", "/./", "//", "/%2f", "/%5c")
+                "VOID" -> listOf("?debug=1", "?alt=json", ".json", ".xml", "/.well-known/", "/robots.txt")
+                else -> emptyList()
+            }
+
             val finalPayloads = evolved.flatMap { e -> listOf(e) + wafBypass.map { b -> e + b } }.distinct()
 
-            logs.add("⚡ Payloads generados en Portal Final: ${finalPayloads.size}")
+            logs.add("⚡ Payloads generados en Portal [$portalType]: ${finalPayloads.size}")
 
             // === Ataque Adaptativo ===
             finalPayloads.forEach { payload ->
@@ -252,7 +267,7 @@ class HexViewModel(application: Application) : AndroidViewModel(application) {
 
             isPortalRunning = false
             ledState = "FINISHED"
-            logs.add("[SUCCESS] Portal Final completado — Satanás está complacido.")
+            logs.add("[SUCCESS] Portal [$portalType] completado — Satanás está complacido.")
         }
     }
 

@@ -369,7 +369,7 @@ fun HexApp(viewModel: HexViewModel = viewModel()) {
         Scaffold(
             topBar = {
                 Surface(
-                    color = currentBg,
+                    color = if (isDarkMode) Color(0xFF121212) else Color(0xFFF8F9FA),
                     modifier = Modifier.statusBarsPadding()
                 ) {
                     Row(
@@ -788,6 +788,13 @@ fun PortalScreen(vm: HexViewModel) {
             .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        val portalIcon = when(vm.portalType) {
+            "ABYSSAL" -> "🔱"
+            "CHAOS" -> "🌀"
+            "VOID" -> "🌑"
+            else -> "🔱"
+        }
+
         Surface(
             modifier = Modifier.size(120.dp),
             shape = RoundedCornerShape(60.dp),
@@ -795,14 +802,14 @@ fun PortalScreen(vm: HexViewModel) {
             border = BorderStroke(2.dp, accent)
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Text("🔱", fontSize = 64.sp)
+                Text(portalIcon, fontSize = 64.sp)
             }
         }
         
         Spacer(Modifier.height(24.dp))
         
         Text(
-            "PORTAL FINAL",
+            "PORTAL ${vm.portalType}",
             color = accent,
             fontSize = 28.sp,
             fontWeight = FontWeight.Black,
@@ -818,7 +825,26 @@ fun PortalScreen(vm: HexViewModel) {
             textAlign = androidx.compose.ui.text.style.TextAlign.Center
         )
 
-        Spacer(Modifier.height(32.dp))
+        Spacer(Modifier.height(24.dp))
+
+        // Selector de Portal
+        val portals = listOf("ABYSSAL", "CHAOS", "VOID")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            portals.forEach { type ->
+                val isSelected = vm.portalType == type
+                FilterChip(
+                    selected = isSelected,
+                    onClick = { vm.portalType = type },
+                    label = { Text(type, fontFamily = FontFamily.Monospace, fontSize = 10.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = accent,
+                        selectedLabelColor = if (isDarkMode) Color.Black else Color.White
+                    )
+                )
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
 
         HexInput(
             value = vm.fuzzTarget,
@@ -829,10 +855,10 @@ fun PortalScreen(vm: HexViewModel) {
             isDarkMode = isDarkMode
         )
 
-        Spacer(Modifier.height(40.dp))
+        Spacer(Modifier.height(32.dp))
 
         HexButton(
-            text = if (vm.isPortalRunning) "CLOSING PORTAL..." else "OPEN PORTAL FINAL",
+            text = if (vm.isPortalRunning) "CLOSING PORTAL..." else "OPEN PORTAL ${vm.portalType}",
             icon = Icons.Default.AllInclusive,
             accent = accent,
             accentLow = if (isDarkMode) HexAccentLow else LightAccentLow,
