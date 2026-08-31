@@ -258,8 +258,7 @@ fun HexApp(viewModel: HexViewModel = viewModel()) {
         )
 
         withStyle(style = themeStyle) { append("😈 ") }
-        withStyle(style = capsStyle) { append("HEX ") }
-        withStyle(style = capsStyle) { append("ROOT ") }
+        withStyle(style = capsStyle) { append("HEXROOT ") }
         withStyle(style = themeStyle) { append("FUZZ") }
     }
 
