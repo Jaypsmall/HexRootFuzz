@@ -1,12 +1,23 @@
 package com.jaylizapp.hexrootfuzz
 
 import android.app.Application
+import android.app.Activity
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Environment
 import android.util.Base64
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -26,7 +37,6 @@ data class Finding(
 )
 
 class HexViewModel(application: Application) : AndroidViewModel(application) {
-    private val shellExecutor = ShellExecutor()
     private val wordlistGenerator = WordlistGenerator()
     private val client = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
@@ -103,20 +113,37 @@ class HexViewModel(application: Application) : AndroidViewModel(application) {
     var wlSuffixes by mutableStateOf("2025,123")
     var wlNumbers by mutableStateOf(false)
 
+    private var nextTermuxCommandId = 1
+    private val pendingTermuxCommands = mutableSetOf<Int>()
+    private val termuxTimeouts = mutableMapOf<Int, Job>()
+    private val termuxResultsReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            intent?.let(::handleTermuxResult)
+        }
+    }
+
     init {
+        val filter = IntentFilter(TermuxRunCommandContract.ACTION_RESULT)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            application.registerReceiver(termuxResultsReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            application.registerReceiver(termuxResultsReceiver, filter)
+        }
         if (!isExecutorInitialized) {
             isExecutorInitialized = true
             logs.add("[INFO] Hex Suite Pro initialized.")
             
             viewModelScope.launch(Dispatchers.IO) {
                 copyAssetsToStorage()
-                shellExecutor.executeCommand("id", true)
-                
-                shellExecutor.output.collect { line ->
-                    parseOutput(line)
-                }
             }
         }
+    }
+
+    override fun onCleared() {
+        getApplication<Application>().unregisterReceiver(termuxResultsReceiver)
+        termuxTimeouts.values.forEach(Job::cancel)
+        super.onCleared()
     }
 
     private fun parseOutput(line: String) {
@@ -157,7 +184,7 @@ class HexViewModel(application: Application) : AndroidViewModel(application) {
         if (logs.size > 1000) logs.removeAt(0)
     }
 
-    fun runFuzz(useRoot: Boolean) {
+    fun runFuzz(runCommand: (String) -> Unit) {
         if (isRunning) return
         // No borramos findings aquí para que persistan
         progressTested = 0
@@ -171,27 +198,98 @@ class HexViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         if (fullCmd.isNotEmpty()) {
-            execute(fullCmd, useRoot)
+            runCommand(fullCmd)
         }
     }
 
-    fun runPassAudit(useRoot: Boolean) {
+    fun runPassAudit(runCommand: (String) -> Unit) {
         if (isRunning || !passAuth) return
         // No borramos findings aquí para que persistan
         ledState = "RUNNING"
         val cmd = "hydra -L $passUserlist -P $passPasslist $passTarget $passService"
-        execute(cmd, useRoot)
+        runCommand(cmd)
     }
 
-    private fun execute(cmd: String, useRoot: Boolean) {
-        viewModelScope.launch {
-            isRunning = true
-            logs.add("[INFO] Starting: $cmd")
-            shellExecutor.executeCommand(cmd, useRoot)
-            isRunning = false
-            ledState = "FINISHED"
-            logs.add("[SUCCESS] Finished execution")
+    fun reportTermuxSetupRequired(reason: String? = null) {
+        if (!reason.isNullOrBlank()) logs.add("[SETUP] $reason")
+        logs.add("[SETUP] Open Termux once and grant its Run Command permission to HexRootFuzz.")
+        logs.add("[SETUP] Set allow-external-apps=true in ~/.termux/termux.properties and run termux-reload-settings.")
+    }
+
+    fun runTermuxCommand(command: String) {
+        val app = getApplication<Application>()
+        if (ContextCompat.checkSelfPermission(app, TermuxRunCommandContract.PERMISSION) != PackageManager.PERMISSION_GRANTED) {
+            reportTermuxSetupRequired("Termux command permission is not granted.")
+            return
         }
+        val installed = try {
+            app.packageManager.getPackageInfo(TermuxRunCommandContract.PACKAGE, 0)
+            true
+        } catch (_: Exception) { false }
+        if (!installed) {
+            reportTermuxSetupRequired("Termux is not installed.")
+            return
+        }
+        val id = nextTermuxCommandId++
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+        val callback = PendingIntent.getBroadcast(
+            app,
+            id,
+            Intent(app, TermuxResultReceiver::class.java).putExtra(TermuxRunCommandContract.EXTRA_EXECUTION_ID, id),
+            flags
+        )
+        val intent = Intent(TermuxRunCommandContract.ACTION_RUN_COMMAND).apply {
+            setClassName(TermuxRunCommandContract.PACKAGE, TermuxRunCommandContract.SERVICE)
+            putExtra(TermuxRunCommandContract.EXTRA_COMMAND_PATH, TermuxRunCommandContract.BASH_PATH)
+            putExtra(TermuxRunCommandContract.EXTRA_ARGUMENTS, arrayOf("-lc", command))
+            putExtra(TermuxRunCommandContract.EXTRA_WORKDIR, TermuxRunCommandContract.HOME_PATH)
+            putExtra(TermuxRunCommandContract.EXTRA_BACKGROUND, true)
+            putExtra(TermuxRunCommandContract.EXTRA_COMMAND_LABEL, "HexRootFuzz")
+            putExtra(TermuxRunCommandContract.EXTRA_COMMAND_DESCRIPTION, "Run HexRootFuzz command in Termux")
+            putExtra(TermuxRunCommandContract.EXTRA_PENDING_INTENT, callback)
+        }
+        pendingTermuxCommands.add(id)
+        isRunning = true
+        ledState = "RUNNING"
+        logs.add("[TERMUX] $ $command")
+        try {
+            app.startService(intent)
+            termuxTimeouts[id] = viewModelScope.launch {
+                delay(15 * 60 * 1000L)
+                if (pendingTermuxCommands.remove(id)) {
+                    termuxTimeouts.remove(id)
+                    logs.add("[WARN] Termux did not return a result. Check its permission and configuration.")
+                    finishTermuxStatusWhenIdle()
+                }
+            }
+        } catch (e: Exception) {
+            pendingTermuxCommands.remove(id)
+            logs.add("[ERROR] Could not start Termux: ${e.localizedMessage ?: e.javaClass.simpleName}")
+            finishTermuxStatusWhenIdle()
+        }
+    }
+
+    private fun handleTermuxResult(intent: Intent) {
+        val id = intent.getIntExtra(TermuxRunCommandContract.EXTRA_EXECUTION_ID, -1)
+        if (!pendingTermuxCommands.remove(id)) return
+        termuxTimeouts.remove(id)?.cancel()
+        val stdout = intent.getStringExtra(TermuxRunCommandContract.EXTRA_STDOUT).orEmpty().takeLast(16_000)
+        val stderr = intent.getStringExtra(TermuxRunCommandContract.EXTRA_STDERR).orEmpty().takeLast(8_000)
+        val exitCode = intent.getIntExtra(TermuxRunCommandContract.EXTRA_EXIT_CODE, -1)
+        val errorCode = intent.getIntExtra(TermuxRunCommandContract.EXTRA_ERROR_CODE, Activity.RESULT_OK)
+        val errorMessage = intent.getStringExtra(TermuxRunCommandContract.EXTRA_ERROR_MESSAGE).orEmpty()
+        if (errorCode != Activity.RESULT_OK || errorMessage.isNotBlank()) logs.add("[ERROR] Termux: ${errorMessage.ifBlank { "command could not be started" }}")
+        stdout.lineSequence().filter(String::isNotBlank).forEach { parseOutput(it) }
+        stderr.lineSequence().filter(String::isNotBlank).forEach { logs.add("[TERMUX ERROR] $it") }
+        if (exitCode != 0) logs.add("[ERROR] Termux exit code: $exitCode")
+        finishTermuxStatusWhenIdle()
+    }
+
+    private fun finishTermuxStatusWhenIdle() {
+        if (pendingTermuxCommands.isNotEmpty()) return
+        isRunning = false
+        ledState = "FINISHED"
     }
 
     fun runPortalFinal() {
@@ -320,7 +418,7 @@ class HexViewModel(application: Application) : AndroidViewModel(application) {
     fun stopPortal() {
         isPortalRunning = false
         isRunning = false
-        shellExecutor.stop()
+        runTermuxCommand("pkill -f 'ffuf|gobuster|hydra' 2>/dev/null || true")
         ledState = "FINISHED"
         logs.add("[INFO] Operación abortada por el usuario.")
     }
@@ -387,19 +485,10 @@ class HexViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun installTools() {
-        val termuxPkg = "/data/data/com.termux/files/usr/bin/pkg"
-        val cmd = "$termuxPkg update && $termuxPkg upgrade -y && $termuxPkg install golang git -y && " +
-                 "export HOME=/data/data/com.termux/files/home && " +
-                 "/data/data/com.termux/files/usr/bin/go install github.com/ffuf/ffuf/v2@latest && " +
-                 "$termuxPkg install gobuster hydra -y"
-        execute(cmd, true)
-    }
-
     fun abortExecution() {
         isRunning = false
         isPortalRunning = false
-        shellExecutor.stop()
+        runTermuxCommand("pkill -f 'ffuf|gobuster|hydra' 2>/dev/null || true")
         ledState = "FINISHED"
         logs.add("[INFO] Operación abortada.")
     }

@@ -12,6 +12,7 @@ import android.os.Environment
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -25,6 +26,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -112,6 +114,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -123,6 +126,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.net.toUri
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.jaylizapp.hexrootfuzz.ui.theme.HexAccent
@@ -211,7 +215,7 @@ fun StatusLed(state: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HexApp(viewModel: HexViewModel = viewModel()) {
-    val tabs = listOf("Fuzzing", "Password", "Wordlist", "Portal", "Logs")
+    val tabs = listOf("Fuzzing", "Password", "Wordlist", "Portal", "Logs", "Setup")
     val pagerState = rememberPagerState(pageCount = { tabs.size })
     val coroutineScope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -257,7 +261,6 @@ fun HexApp(viewModel: HexViewModel = viewModel()) {
             fontFamily = FontFamily.Monospace
         )
 
-        withStyle(style = themeStyle) { append("😈 ") }
         withStyle(style = capsStyle) { append("HEXROOT") }
         withStyle(style = themeStyle) { append("FUZZ") }
     }
@@ -290,9 +293,11 @@ fun HexApp(viewModel: HexViewModel = viewModel()) {
                             color = currentAccent.copy(alpha = 0.1f),
                             border = BorderStroke(1.dp, currentAccent)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text("😈", fontSize = 32.sp)
-                            }
+                            Image(
+                                painter = painterResource(R.drawable.fuzz_icon),
+                                contentDescription = "HexRootFuzz",
+                                modifier = Modifier.padding(8.dp)
+                            )
                         }
                         Spacer(Modifier.height(12.dp))
                         Text(
@@ -405,6 +410,24 @@ fun HexApp(viewModel: HexViewModel = viewModel()) {
                         unselectedIconColor = currentText.copy(alpha = 0.6f)
                     )
                 )
+                NavigationDrawerItem(
+                    label = { Text("Tool Setup", fontFamily = FontFamily.Monospace) },
+                    selected = pagerState.currentPage == 5,
+                    onClick = {
+                        coroutineScope.launch {
+                            pagerState.animateScrollToPage(5)
+                            drawerState.close()
+                        }
+                    },
+                    icon = { Icon(Icons.Default.Build, contentDescription = null) },
+                    colors = NavigationDrawerItemDefaults.colors(
+                        selectedContainerColor = currentAccent.copy(alpha = 0.1f),
+                        selectedTextColor = currentAccent,
+                        selectedIconColor = currentAccent,
+                        unselectedTextColor = currentText,
+                        unselectedIconColor = currentText.copy(alpha = 0.6f)
+                    )
+                )
                 
                 NavigationDrawerItem(
                     label = { Text(if(isDarkMode) "Light Mode" else "Dark Mode", fontFamily = FontFamily.Monospace) },
@@ -460,7 +483,15 @@ fun HexApp(viewModel: HexViewModel = viewModel()) {
                             Icon(Icons.Default.Menu, contentDescription = "Menu", tint = currentAccent)
                         }
                         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                            Text(text = hexTitle, fontSize = 24.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Image(
+                                    painter = painterResource(R.drawable.fuzz_icon),
+                                    contentDescription = "HexRootFuzz",
+                                    modifier = Modifier.size(30.dp)
+                                )
+                                Spacer(Modifier.width(7.dp))
+                                Text(text = hexTitle, fontSize = 24.sp)
+                            }
                         }
                         Box {
                             IconButton(onClick = { showMenu = true }) {
@@ -481,7 +512,7 @@ fun HexApp(viewModel: HexViewModel = viewModel()) {
                                 DropdownMenuItem(
                                     text = { Text("Instalar Herramientas", color = currentText, fontFamily = FontFamily.Monospace) },
                                     onClick = {
-                                        viewModel.installTools()
+                                        coroutineScope.launch { pagerState.animateScrollToPage(5) }
                                         showMenu = false
                                     }
                                 )
@@ -534,11 +565,96 @@ fun HexApp(viewModel: HexViewModel = viewModel()) {
                         2 -> WordlistScreen(viewModel)
                         3 -> PortalScreen(viewModel)
                         4 -> LogsScreen(viewModel)
+                        5 -> InstallerScreen(viewModel)
                     }
                 }
                 
                 if (viewModel.findings.isNotEmpty()) {
                     FindingsSection(viewModel)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun rememberTermuxCommandRunner(vm: HexViewModel): (String) -> Unit {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var pendingCommand by remember { mutableStateOf<String?>(null) }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val command = pendingCommand
+        pendingCommand = null
+        if (granted && command != null) vm.runTermuxCommand(command)
+        else if (!granted) vm.reportTermuxSetupRequired("Android denied the Termux command permission.")
+    }
+    return { command ->
+        val installed = try {
+            context.packageManager.getPackageInfo(TermuxRunCommandContract.PACKAGE, 0)
+            true
+        } catch (_: Exception) { false }
+        when {
+            !installed -> vm.reportTermuxSetupRequired("Termux is not installed. Install and open it first.")
+            ContextCompat.checkSelfPermission(context, TermuxRunCommandContract.PERMISSION) == PackageManager.PERMISSION_GRANTED -> vm.runTermuxCommand(command)
+            else -> {
+                pendingCommand = command
+                permissionLauncher.launch(TermuxRunCommandContract.PERMISSION)
+            }
+        }
+    }
+}
+
+@Composable
+fun InstallerScreen(vm: HexViewModel) {
+    val isDarkMode = vm.isDarkMode
+    val accent = if (isDarkMode) HexAccent else LightAccent
+    val panel = if (isDarkMode) HexPanel else Color.White
+    val textColor = if (isDarkMode) HexWhite else Color.Black
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val runTermuxCommand = rememberTermuxCommandRunner(vm)
+    val setupCommand = "mkdir -p ~/.termux && (grep -q '^allow-external-apps=' ~/.termux/termux.properties 2>/dev/null && sed -i 's/^allow-external-apps=.*/allow-external-apps=true/' ~/.termux/termux.properties || echo 'allow-external-apps=true' >> ~/.termux/termux.properties) && termux-reload-settings && termux-setup-storage"
+    val tasks = listOf(
+        "TERMUX BASE" to "pkg update -y && pkg upgrade -y && pkg install -y git golang",
+        "FFUF" to "go install github.com/ffuf/ffuf/v2@latest && ln -sf \$HOME/go/bin/ffuf \$PREFIX/bin/ffuf && ffuf -V",
+        "GOBUSTER + HYDRA" to "pkg install -y gobuster hydra && gobuster version && hydra -h >/dev/null && echo 'Tools ready'",
+        "REPAIR ALL" to "pkg update -y && pkg install -y git golang gobuster hydra && go install github.com/ffuf/ffuf/v2@latest && ln -sf \$HOME/go/bin/ffuf \$PREFIX/bin/ffuf && ffuf -V"
+    )
+    Column(
+        modifier = Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState())
+    ) {
+        Text("TOOL INSTALLATION & REPAIR CENTER", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace)
+        Spacer(Modifier.height(10.dp))
+        Surface(color = panel, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, accent.copy(alpha = 0.4f))) {
+            Column(Modifier.padding(14.dp)) {
+                Text("ONE-TIME TERMUX SETUP", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace)
+                Spacer(Modifier.height(6.dp))
+                Text("Open Termux, paste this command once, and then grant HexRootFuzz permission when Android asks.", color = textColor, fontSize = 11.sp)
+                Spacer(Modifier.height(8.dp))
+                SelectionContainer { Text(setupCommand, color = if (isDarkMode) Color(0xFFD6E1FF) else Color(0xFF244BB5), fontSize = 9.sp, fontFamily = FontFamily.Monospace) }
+                Spacer(Modifier.height(10.dp))
+                Button(onClick = {
+                    val intent = context.packageManager.getLaunchIntentForPackage(TermuxRunCommandContract.PACKAGE)
+                    if (intent != null) context.startActivity(intent) else vm.reportTermuxSetupRequired("Termux is not installed.")
+                }, colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text("OPEN TERMUX", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        tasks.forEach { (title, command) ->
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                color = panel,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.24f))
+            ) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(title, color = textColor, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                        Spacer(Modifier.height(3.dp))
+                        Text(command, color = textColor.copy(alpha = 0.7f), fontSize = 9.sp, fontFamily = FontFamily.Monospace, maxLines = 2)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = { runTermuxCommand(command) }, colors = ButtonDefaults.buttonColors(containerColor = accent), contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp)) {
+                        Text("RUN", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                    }
                 }
             }
         }
@@ -688,6 +804,7 @@ fun ThemeToggle(vm: HexViewModel) {
 
 @Composable
 fun FuzzingScreen(vm: HexViewModel) {
+    val runTermuxCommand = rememberTermuxCommandRunner(vm)
     val isDarkMode = vm.isDarkMode
     val accent = if (isDarkMode) HexAccent else LightAccent
     val textColor = if (isDarkMode) HexWhite else Color.Black
@@ -730,12 +847,13 @@ fun FuzzingScreen(vm: HexViewModel) {
             ThemeToggle(vm)
         }
         Spacer(modifier = Modifier.height(20.dp))
-        ControlButtons(vm, onRunRoot = { vm.runFuzz(true) }, onRunNoRoot = { vm.runFuzz(false) })
+        ControlButtons(vm, onRun = { vm.runFuzz(runTermuxCommand) })
     }
 }
 
 @Composable
 fun PasswordScreen(vm: HexViewModel) {
+    val runTermuxCommand = rememberTermuxCommandRunner(vm)
     val isDarkMode = vm.isDarkMode
     val accent = if (isDarkMode) HexAccent else LightAccent
     val textColor = if (isDarkMode) HexWhite else Color.Black
@@ -786,7 +904,7 @@ fun PasswordScreen(vm: HexViewModel) {
             Text("I have authorization", color = textColor, fontFamily = FontFamily.Monospace)
         }
         Spacer(modifier = Modifier.height(20.dp))
-        ControlButtons(vm, onRunRoot = { vm.runPassAudit(true) }, onRunNoRoot = { vm.runPassAudit(false) })
+        ControlButtons(vm, onRun = { vm.runPassAudit(runTermuxCommand) })
     }
 }
 
@@ -961,6 +1079,7 @@ fun PortalScreen(vm: HexViewModel) {
 
 @Composable
 fun LogsScreen(vm: HexViewModel) {
+    val runTermuxCommand = rememberTermuxCommandRunner(vm)
     val isDarkMode = vm.isDarkMode
     val bg = if (isDarkMode) HexBg else LightBg
     val panel = if (isDarkMode) HexPanel else Color.White
@@ -976,14 +1095,14 @@ fun LogsScreen(vm: HexViewModel) {
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HexButton(
-                    text = "RUN ROOT",
-                    icon = Icons.Default.Security,
+                    text = "RUN TERMUX",
+                    icon = Icons.Default.PlayArrow,
                     accent = accent,
                     accentLow = accentLow,
                     panel = panel,
                     onClick = { 
                         if (vm.isPortalRunning) vm.runPortalFinal() // Re-lanzar si es necesario o manejar por separado
-                        else vm.runFuzz(true) 
+                        else vm.runFuzz(runTermuxCommand)
                     }
                 )
                 HexButton(
@@ -1165,7 +1284,7 @@ fun FindingItem(finding: Finding, isDarkMode: Boolean) {
 }
 
 @Composable
-fun ControlButtons(vm: HexViewModel, onRunRoot: () -> Unit, onRunNoRoot: () -> Unit) {
+fun ControlButtons(vm: HexViewModel, onRun: () -> Unit) {
     val isDarkMode = vm.isDarkMode
     val accent = if (isDarkMode) HexAccent else LightAccent
     val accentLow = if (isDarkMode) HexAccentLow else LightAccentLow
@@ -1178,27 +1297,16 @@ fun ControlButtons(vm: HexViewModel, onRunRoot: () -> Unit, onRunNoRoot: () -> U
     ) {
         Box(modifier = Modifier.weight(1f)) {
             HexButton(
-                text = "ROOT",
-                icon = Icons.Default.Security,
-                isError = false,
-                accent = accent,
-                accentLow = accentLow,
-                panel = panel,
-                onClick = onRunRoot
-            )
-        }
-        Box(modifier = Modifier.weight(1.1f)) {
-            HexButton(
-                text = "NO ROOT",
+                text = "RUN TERMUX",
                 icon = Icons.Default.PlayArrow,
                 isError = false,
                 accent = accent,
                 accentLow = accentLow,
                 panel = panel,
-                onClick = onRunNoRoot
+                onClick = onRun
             )
         }
-        Box(modifier = Modifier.weight(0.9f)) {
+        Box(modifier = Modifier.weight(0.7f)) {
             HexButton(
                 text = "STOP",
                 icon = Icons.Default.Stop,
