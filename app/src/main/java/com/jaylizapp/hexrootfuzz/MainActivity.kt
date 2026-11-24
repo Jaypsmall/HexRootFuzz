@@ -294,7 +294,7 @@ fun HexApp(viewModel: HexViewModel = viewModel()) {
                             border = BorderStroke(1.dp, currentAccent)
                         ) {
                             Image(
-                                painter = painterResource(R.drawable.fuzz_icon),
+                                painter = painterResource(R.drawable.fuzz_icon22),
                                 contentDescription = "HexRootFuzz",
                                 modifier = Modifier.padding(8.dp)
                             )
@@ -450,7 +450,7 @@ fun HexApp(viewModel: HexViewModel = viewModel()) {
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        "HexRootFuzz v1.0.1",
+                        "HexRootFuzz v1.0.3",
                         color = currentText.copy(alpha = 0.5f),
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace,
@@ -485,7 +485,7 @@ fun HexApp(viewModel: HexViewModel = viewModel()) {
                         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Image(
-                                    painter = painterResource(R.drawable.fuzz_icon),
+                                    painter = painterResource(R.drawable.fuzz_icon22),
                                     contentDescription = "HexRootFuzz",
                                     modifier = Modifier.size(30.dp)
                                 )
