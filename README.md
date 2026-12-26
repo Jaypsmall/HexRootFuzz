@@ -6,7 +6,7 @@ En lugar de ejecutar manualmente comandos en la terminal, HexRootFuzz proporcion
 
 <p>
   <a href="https://github.com/Jaypsmall/HexRootFuzz/releases/download/android-root/HexRootFuzz_v1.0.3.apk">
-    <img src="https://img.shields.io/badge/📥_DESCARGAR_HEXROOTFUZZ_APK_v1.0.3-181717?style=for-the-badge&logo=android&logoColor=00FF66" alt="Descargar APK">
+    <img src="https://img.shields.io/badge/📥_DESCARGAR_HEXROOTFUZZ_APK_v1.0.3-181717?style=flat&logo=android&logoColor=00FF66" alt="Descargar APK">
   </a>
 </p>
 
